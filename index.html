@@ -461,6 +461,14 @@
       text-shadow: 1px 1px 0px #000, -1px -1px 0px #000, 1px -1px 0px #000, -1px 1px 0px #000;
     }
 
+    .cal-badges-stack {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 3px;
+      z-index: 2;
+    }
+
     .cal-badge-count {
       align-self: flex-end;
       font-size: 0.8rem;
@@ -471,6 +479,13 @@
       border-radius: 255px 15px 225px 15px / 15px 225px 15px 255px;
       color: var(--pen-color);
       z-index: 2;
+      line-height: 1.25;
+      white-space: nowrap;
+    }
+
+    .cal-badge-proj {
+      background: #fef08a;
+      color: #1e3a8a;
     }
 
     .cal-projection-words {
@@ -1052,6 +1067,10 @@
         font-size: 0.95rem;
       }
       
+      .cal-badges-stack {
+        gap: 2px;
+      }
+
       .cal-badge-count {
         font-size: 0.65rem;
         padding: 0 4px;
@@ -1458,6 +1477,7 @@
   let newApunteCategory = "";
   let newApunteText = "";
   let newApunteIsProjection = false;
+  let newApunteIsPendiente = false;
   let editingLogId = null;
   let editingProjId = null;
   let addingChecklistGoalId = null;
@@ -1588,6 +1608,7 @@
       newApunteCategory = "";
       newApunteText = "";
       newApunteIsProjection = false;
+      newApunteIsPendiente = false;
       editingLogId = null;
       editingProjId = null;
     }
@@ -1652,11 +1673,51 @@
 
   // --- FUNCIONES DE APUNTES Y PROYECCIONES DEL DÍA (CREAR, EDITAR, ELIMINAR EN FIREBASE) ---
 
+  function generatePendienteLinkId() {
+    return "lnk_" + Date.now() + "_" + Math.random().toString(36).slice(2, 8);
+  }
+
+  function isItemMarkedAsPendiente(item) {
+    if (!item || !item.pendienteLinkId) return false;
+    return PENDIENTES.some(p => p.sourceLinkId === item.pendienteLinkId);
+  }
+
+  function syncLinkedPendiente(shouldBePendiente, currentLinkId, meta, text) {
+    const existingPend = currentLinkId
+      ? PENDIENTES.find(p => p.sourceLinkId === currentLinkId)
+      : null;
+
+    if (shouldBePendiente) {
+      const linkId = currentLinkId || generatePendienteLinkId();
+      if (existingPend) {
+        db.ref(`pendientes/${existingPend._id}`).update({
+          meta: meta,
+          text: text,
+          sourceLinkId: linkId
+        });
+      } else {
+        db.ref("pendientes").push({
+          meta: meta,
+          text: text,
+          hidden: false,
+          sourceLinkId: linkId
+        });
+      }
+      return linkId;
+    } else {
+      if (existingPend) {
+        db.ref(`pendientes/${existingPend._id}`).remove();
+      }
+      return null;
+    }
+  }
+
   function toggleAddApunteForm() {
     isAddingApunte = !isAddingApunte;
     newApunteCategory = "";
     newApunteText = "";
     newApunteIsProjection = false;
+    newApunteIsPendiente = false;
     editingLogId = null;
     editingProjId = null;
     updateView();
@@ -1676,26 +1737,35 @@
     const textVal = textInput ? textInput.value.trim() : newApunteText.trim();
     const projCheckbox = document.getElementById("newApunteIsProjCheckbox");
     const isProj = projCheckbox ? projCheckbox.checked : newApunteIsProjection;
+    const pendCheckbox = document.getElementById("newApunteIsPendCheckbox");
+    const isPend = pendCheckbox ? pendCheckbox.checked : newApunteIsPendiente;
 
     if (!activeFilterDate || !newApunteCategory || !textVal) return;
 
+    const linkId = isPend ? syncLinkedPendiente(true, null, newApunteCategory, textVal) : null;
+
     if (isProj) {
-      db.ref("futureProjections").push({
+      const payload = {
         date: activeFilterDate,
         meta: newApunteCategory,
         word: textVal
-      });
+      };
+      if (linkId) payload.pendienteLinkId = linkId;
+      db.ref("futureProjections").push(payload);
     } else {
-      db.ref("calendarLogs").push({
+      const payload = {
         date: activeFilterDate,
         meta: newApunteCategory,
         text: textVal
-      });
+      };
+      if (linkId) payload.pendienteLinkId = linkId;
+      db.ref("calendarLogs").push(payload);
     }
 
     newApunteCategory = "";
     newApunteText = "";
     newApunteIsProjection = false;
+    newApunteIsPendiente = false;
   }
 
   function startEditApunte(logId) {
@@ -1713,6 +1783,7 @@
     const catEl = document.getElementById(`editCat_${logId}`);
     const txtEl = document.getElementById(`editTxt_${logId}`);
     const projCheckEl = document.getElementById(`editIsProj_${logId}`);
+    const pendCheckEl = document.getElementById(`editIsPend_${logId}`);
     if (!catEl || !txtEl) return;
 
     const newCat = catEl.value;
@@ -1721,18 +1792,23 @@
     if (!newCat || !newTxt) return;
 
     const currentLog = CALENDAR_LOGS.find(l => l._id === logId);
+    const isPend = pendCheckEl ? pendCheckEl.checked : isItemMarkedAsPendiente(currentLog);
+    const nextLinkId = syncLinkedPendiente(isPend, currentLog ? currentLog.pendienteLinkId : null, newCat, newTxt);
 
     if (convertToProj && currentLog) {
-      db.ref("futureProjections").push({
+      const payload = {
         date: currentLog.date,
         meta: newCat,
         word: newTxt
-      });
+      };
+      if (nextLinkId) payload.pendienteLinkId = nextLinkId;
+      db.ref("futureProjections").push(payload);
       db.ref(`calendarLogs/${logId}`).remove();
     } else {
       db.ref(`calendarLogs/${logId}`).update({
         meta: newCat,
-        text: newTxt
+        text: newTxt,
+        pendienteLinkId: nextLinkId
       });
     }
 
@@ -1759,6 +1835,7 @@
     const catEl = document.getElementById(`editProjCat_${projId}`);
     const txtEl = document.getElementById(`editProjTxt_${projId}`);
     const projCheckEl = document.getElementById(`editProjIsProj_${projId}`);
+    const pendCheckEl = document.getElementById(`editProjIsPend_${projId}`);
     if (!catEl || !txtEl) return;
 
     const newCat = catEl.value;
@@ -1767,19 +1844,24 @@
     if (!newCat || !newTxt) return;
 
     const currentProj = FUTURE_PROJECTIONS.find(p => p._id === projId);
+    const isPend = pendCheckEl ? pendCheckEl.checked : isItemMarkedAsPendiente(currentProj);
+    const nextLinkId = syncLinkedPendiente(isPend, currentProj ? currentProj.pendienteLinkId : null, newCat, newTxt);
 
     if (!keepAsProj && currentProj) {
       // Si se desmarca "Es una proyección", pasa a ser un apunte realizado del día
-      db.ref("calendarLogs").push({
+      const payload = {
         date: currentProj.date,
         meta: newCat,
         text: newTxt
-      });
+      };
+      if (nextLinkId) payload.pendienteLinkId = nextLinkId;
+      db.ref("calendarLogs").push(payload);
       db.ref(`futureProjections/${projId}`).remove();
     } else {
       db.ref(`futureProjections/${projId}`).update({
         meta: newCat,
-        word: newTxt
+        word: newTxt,
+        pendienteLinkId: nextLinkId
       });
     }
 
@@ -1809,25 +1891,31 @@
     const catEl = document.getElementById(`editCat_${logId}`);
     const txtEl = document.getElementById(`editTxt_${logId}`);
     const projCheckEl = document.getElementById(`editIsProj_${logId}`);
+    const pendCheckEl = document.getElementById(`editIsPend_${logId}`);
 
     const newCat = catEl ? catEl.value : currentLog.meta;
     const newTxt = txtEl ? txtEl.value.trim() : currentLog.text;
     const convertToProj = projCheckEl ? projCheckEl.checked : false;
+    const isPend = pendCheckEl ? pendCheckEl.checked : isItemMarkedAsPendiente(currentLog);
+    const nextLinkId = syncLinkedPendiente(isPend, currentLog.pendienteLinkId || null, newCat, newTxt);
 
     const nextDate = getNextDayStr(currentLog.date);
 
     if (convertToProj) {
-      db.ref("futureProjections").push({
+      const payload = {
         date: nextDate,
         meta: newCat,
         word: newTxt
-      });
+      };
+      if (nextLinkId) payload.pendienteLinkId = nextLinkId;
+      db.ref("futureProjections").push(payload);
       db.ref(`calendarLogs/${logId}`).remove();
     } else {
       db.ref(`calendarLogs/${logId}`).update({
         date: nextDate,
         meta: newCat,
-        text: newTxt
+        text: newTxt,
+        pendienteLinkId: nextLinkId
       });
     }
 
@@ -1841,25 +1929,31 @@
     const catEl = document.getElementById(`editProjCat_${projId}`);
     const txtEl = document.getElementById(`editProjTxt_${projId}`);
     const projCheckEl = document.getElementById(`editProjIsProj_${projId}`);
+    const pendCheckEl = document.getElementById(`editProjIsPend_${projId}`);
 
     const newCat = catEl ? catEl.value : currentProj.meta;
     const newTxt = txtEl ? txtEl.value.trim() : currentProj.word;
     const keepAsProj = projCheckEl ? projCheckEl.checked : true;
+    const isPend = pendCheckEl ? pendCheckEl.checked : isItemMarkedAsPendiente(currentProj);
+    const nextLinkId = syncLinkedPendiente(isPend, currentProj.pendienteLinkId || null, newCat, newTxt);
 
     const nextDate = getNextDayStr(currentProj.date);
 
     if (!keepAsProj) {
-      db.ref("calendarLogs").push({
+      const payload = {
         date: nextDate,
         meta: newCat,
         text: newTxt
-      });
+      };
+      if (nextLinkId) payload.pendienteLinkId = nextLinkId;
+      db.ref("calendarLogs").push(payload);
       db.ref(`futureProjections/${projId}`).remove();
     } else {
       db.ref(`futureProjections/${projId}`).update({
         date: nextDate,
         meta: newCat,
-        word: newTxt
+        word: newTxt,
+        pendienteLinkId: nextLinkId
       });
     }
 
@@ -1890,23 +1984,29 @@
     const catEl = document.getElementById(`editCat_${logId}`);
     const txtEl = document.getElementById(`editTxt_${logId}`);
     const projCheckEl = document.getElementById(`editIsProj_${logId}`);
+    const pendCheckEl = document.getElementById(`editIsPend_${logId}`);
 
     const newCat = catEl ? catEl.value : currentLog.meta;
     const newTxt = txtEl ? txtEl.value.trim() : currentLog.text;
     const convertToProj = projCheckEl ? projCheckEl.checked : false;
+    const isPend = pendCheckEl ? pendCheckEl.checked : isItemMarkedAsPendiente(currentLog);
+    const nextLinkId = syncLinkedPendiente(isPend, currentLog.pendienteLinkId || null, newCat, newTxt);
 
     if (convertToProj) {
-      db.ref("futureProjections").push({
+      const payload = {
         date: targetDate,
         meta: newCat,
         word: newTxt
-      });
+      };
+      if (nextLinkId) payload.pendienteLinkId = nextLinkId;
+      db.ref("futureProjections").push(payload);
       db.ref(`calendarLogs/${logId}`).remove();
     } else {
       db.ref(`calendarLogs/${logId}`).update({
         date: targetDate,
         meta: newCat,
-        text: newTxt
+        text: newTxt,
+        pendienteLinkId: nextLinkId
       });
     }
 
@@ -1921,23 +2021,29 @@
     const catEl = document.getElementById(`editProjCat_${projId}`);
     const txtEl = document.getElementById(`editProjTxt_${projId}`);
     const projCheckEl = document.getElementById(`editProjIsProj_${projId}`);
+    const pendCheckEl = document.getElementById(`editProjIsPend_${projId}`);
 
     const newCat = catEl ? catEl.value : currentProj.meta;
     const newTxt = txtEl ? txtEl.value.trim() : currentProj.word;
     const keepAsProj = projCheckEl ? projCheckEl.checked : true;
+    const isPend = pendCheckEl ? pendCheckEl.checked : isItemMarkedAsPendiente(currentProj);
+    const nextLinkId = syncLinkedPendiente(isPend, currentProj.pendienteLinkId || null, newCat, newTxt);
 
     if (!keepAsProj) {
-      db.ref("calendarLogs").push({
+      const payload = {
         date: targetDate,
         meta: newCat,
         text: newTxt
-      });
+      };
+      if (nextLinkId) payload.pendienteLinkId = nextLinkId;
+      db.ref("calendarLogs").push(payload);
       db.ref(`futureProjections/${projId}`).remove();
     } else {
       db.ref(`futureProjections/${projId}`).update({
         date: targetDate,
         meta: newCat,
-        word: newTxt
+        word: newTxt,
+        pendienteLinkId: nextLinkId
       });
     }
 
@@ -1974,6 +2080,7 @@
       if (!item) return;
       const payload = { date: item.date, meta: item.meta, text: item.text };
       if (item.isCompletion !== undefined) payload.isCompletion = item.isCompletion;
+      if (item.pendienteLinkId) payload.pendienteLinkId = item.pendienteLinkId;
       updates[`calendarLogs/${originalKeys[idx]}`] = payload;
     });
     db.ref().update(updates);
@@ -1993,6 +2100,7 @@
       if (!item) return;
       const payload = { date: item.date, meta: item.meta, word: item.word };
       if (item.done !== undefined) payload.done = item.done;
+      if (item.pendienteLinkId) payload.pendienteLinkId = item.pendienteLinkId;
       updates[`futureProjections/${originalKeys[idx]}`] = payload;
     });
     db.ref().update(updates);
@@ -2034,11 +2142,13 @@
     orderedEntries.forEach((entry, idx) => {
       const item = byId[entry.id];
       if (!item) return;
-      updates[`pendientes/${originalSlotKeys[idx]}`] = {
+      const pendPayload = {
         meta: item.meta,
         text: item.text,
         hidden: !!entry.hidden
       };
+      if (item.sourceLinkId) pendPayload.sourceLinkId = item.sourceLinkId;
+      updates[`pendientes/${originalSlotKeys[idx]}`] = pendPayload;
     });
     db.ref().update(updates);
   }
@@ -2068,6 +2178,7 @@
       text: currentLog.text
     };
     if (currentLog.isCompletion !== undefined) currentData.isCompletion = currentLog.isCompletion;
+    if (currentLog.pendienteLinkId) currentData.pendienteLinkId = currentLog.pendienteLinkId;
 
     const targetData = {
       date: targetLog.date,
@@ -2075,6 +2186,7 @@
       text: targetLog.text
     };
     if (targetLog.isCompletion !== undefined) targetData.isCompletion = targetLog.isCompletion;
+    if (targetLog.pendienteLinkId) targetData.pendienteLinkId = targetLog.pendienteLinkId;
 
     const updates = {};
     updates[`calendarLogs/${currentLog._id}`] = targetData;
@@ -2130,8 +2242,8 @@
     if (logsTop.length > 0 && logsBottom.length > 0) {
       const allLogKeys = [...logsBottom.map(l => l._id), ...logsTop.map(l => l._id)];
       const allLogPayloads = [
-        ...logsTop.map(l => ({ date: l.date, meta: l.meta, text: l.text, ...(l.isCompletion !== undefined ? { isCompletion: l.isCompletion } : {}) })),
-        ...logsBottom.map(l => ({ date: l.date, meta: l.meta, text: l.text, ...(l.isCompletion !== undefined ? { isCompletion: l.isCompletion } : {}) }))
+        ...logsTop.map(l => ({ date: l.date, meta: l.meta, text: l.text, ...(l.isCompletion !== undefined ? { isCompletion: l.isCompletion } : {}), ...(l.pendienteLinkId ? { pendienteLinkId: l.pendienteLinkId } : {}) })),
+        ...logsBottom.map(l => ({ date: l.date, meta: l.meta, text: l.text, ...(l.isCompletion !== undefined ? { isCompletion: l.isCompletion } : {}), ...(l.pendienteLinkId ? { pendienteLinkId: l.pendienteLinkId } : {}) }))
       ];
       const logUpdates = {};
       allLogKeys.forEach((key, idx) => {
@@ -2146,8 +2258,8 @@
     if (projsTop.length > 0 && projsBottom.length > 0) {
       const allProjKeys = [...projsBottom.map(p => p._id), ...projsTop.map(p => p._id)];
       const allProjPayloads = [
-        ...projsTop.map(p => ({ date: p.date, meta: p.meta, word: p.word, ...(p.done !== undefined ? { done: p.done } : {}) })),
-        ...projsBottom.map(p => ({ date: p.date, meta: p.meta, word: p.word, ...(p.done !== undefined ? { done: p.done } : {}) }))
+        ...projsTop.map(p => ({ date: p.date, meta: p.meta, word: p.word, ...(p.done !== undefined ? { done: p.done } : {}), ...(p.pendienteLinkId ? { pendienteLinkId: p.pendienteLinkId } : {}) })),
+        ...projsBottom.map(p => ({ date: p.date, meta: p.meta, word: p.word, ...(p.done !== undefined ? { done: p.done } : {}), ...(p.pendienteLinkId ? { pendienteLinkId: p.pendienteLinkId } : {}) }))
       ];
       const projUpdates = {};
       allProjKeys.forEach((key, idx) => {
@@ -2175,6 +2287,7 @@
       word: currentProj.word
     };
     if (currentProj.done !== undefined) currentData.done = currentProj.done;
+    if (currentProj.pendienteLinkId) currentData.pendienteLinkId = currentProj.pendienteLinkId;
 
     const targetData = {
       date: targetProj.date,
@@ -2182,6 +2295,7 @@
       word: targetProj.word
     };
     if (targetProj.done !== undefined) targetData.done = targetProj.done;
+    if (targetProj.pendienteLinkId) targetData.pendienteLinkId = targetProj.pendienteLinkId;
 
     const updates = {};
     updates[`futureProjections/${currentProj._id}`] = targetData;
@@ -2373,7 +2487,24 @@
   }
 
   function deletePendiente(pendId) {
-    db.ref(`pendientes/${pendId}`).remove();
+    const pendItem = PENDIENTES.find(p => p._id === pendId);
+    const updates = {};
+    updates[`pendientes/${pendId}`] = null;
+
+    if (pendItem && pendItem.sourceLinkId) {
+      CALENDAR_LOGS.forEach(l => {
+        if (l.pendienteLinkId === pendItem.sourceLinkId) {
+          updates[`calendarLogs/${l._id}/pendienteLinkId`] = null;
+        }
+      });
+      FUTURE_PROJECTIONS.forEach(p => {
+        if (p.pendienteLinkId === pendItem.sourceLinkId) {
+          updates[`futureProjections/${p._id}/pendienteLinkId`] = null;
+        }
+      });
+    }
+
+    db.ref().update(updates);
     editingPendienteId = null;
   }
 
@@ -2385,15 +2516,23 @@
     const currItem = PENDIENTES[currIdx];
     const targetItem = PENDIENTES[targetIdx];
 
-    const updates = {};
-    updates[`pendientes/${currItem._id}`] = {
+    const targetPayload = {
       meta: targetItem.meta,
-      text: targetItem.text
+      text: targetItem.text,
+      hidden: !!targetItem.hidden
     };
-    updates[`pendientes/${targetItem._id}`] = {
+    if (targetItem.sourceLinkId) targetPayload.sourceLinkId = targetItem.sourceLinkId;
+
+    const currPayload = {
       meta: currItem.meta,
-      text: currItem.text
+      text: currItem.text,
+      hidden: !!currItem.hidden
     };
+    if (currItem.sourceLinkId) currPayload.sourceLinkId = currItem.sourceLinkId;
+
+    const updates = {};
+    updates[`pendientes/${currItem._id}`] = targetPayload;
+    updates[`pendientes/${targetItem._id}`] = currPayload;
 
     db.ref().update(updates);
   }
@@ -3065,14 +3204,16 @@
 
       if (isDimmed) cell.classList.add("dimmed");
 
+      const projTooltip = visibleProjections.map(p => `${p.meta}: ${p.word}`).join("\n");
+      const hasBadges = visibleProjections.length > 0 || dayEvents.length > 0;
       cell.innerHTML = `
         <div class="cal-num">${day}</div>
-        ${visibleProjections.length > 0 ? `
-          <div class="cal-projection-words">
-            ${visibleProjections.map(p => `<div class="cal-projection-word" title="${escapeHtml(p.meta)}: ${escapeHtml(p.word)}">${escapeHtml(p.word)}</div>`).join("")}
+        ${hasBadges ? `
+          <div class="cal-badges-stack">
+            ${visibleProjections.length > 0 ? `<div class="cal-badge-count cal-badge-proj" title="${escapeHtml(projTooltip)}">${visibleProjections.length} proy.</div>` : ''}
+            ${dayEvents.length > 0 ? `<div class="cal-badge-count">${dayEvents.length} act.</div>` : ''}
           </div>
         ` : ''}
-        ${dayEvents.length > 0 ? `<div class="cal-badge-count">${dayEvents.length} act.</div>` : ''}
       `;
 
       cell.onclick = () => setDateFilter(dateStr);
@@ -3104,10 +3245,16 @@
       if (newApunteCategory) {
         formHtml += `
           <textarea id="newApunteTextInput" class="sketchy-textarea" placeholder="2. Escribe aquí el apunte o proyección del día..." oninput="newApunteText = this.value">${escapeHtml(newApunteText)}</textarea>
-          <label class="sketchy-checkbox-label">
-            <input type="checkbox" id="newApunteIsProjCheckbox" ${newApunteIsProjection ? "checked" : ""} onchange="newApunteIsProjection = this.checked" />
-            <span>📌 Marcar como Proyección</span>
-          </label>
+          <div style="display: flex; align-items: center; gap: 14px; flex-wrap: wrap;">
+            <label class="sketchy-checkbox-label" style="margin: 0;">
+              <input type="checkbox" id="newApunteIsProjCheckbox" ${newApunteIsProjection ? "checked" : ""} onchange="newApunteIsProjection = this.checked" />
+              <span>📌 Marcar como Proyección</span>
+            </label>
+            <label class="sketchy-checkbox-label" style="margin: 0;" title="Muestra una copia de este texto en la sección Pendientes con su categoría">
+              <input type="checkbox" id="newApunteIsPendCheckbox" ${newApunteIsPendiente ? "checked" : ""} onchange="newApunteIsPendiente = this.checked" />
+              <span>📋 Es un pendiente</span>
+            </label>
+          </div>
           <div class="sketchy-btn-row">
             <button class="sketchy-btn cancel" onclick="toggleAddApunteForm()">Cancelar</button>
             <button class="sketchy-btn save" onclick="saveNewApunte()">💾 Guardar</button>
@@ -3229,10 +3376,16 @@
                 <label style="font-size: 0.9rem; font-weight: 700;">Texto del apunte:</label>
                 <textarea id="editTxt_${log._id}" class="sketchy-textarea">${escapeHtml(log.text)}</textarea>
                 <div style="display: flex; align-items: center; justify-content: space-between; margin: 8px 0; gap: 8px; flex-wrap: wrap;">
-                  <label class="sketchy-checkbox-label" style="margin: 0;">
-                    <input type="checkbox" id="editIsProj_${log._id}" />
-                    <span>📌 Es una proyección</span>
-                  </label>
+                  <div style="display: inline-flex; align-items: center; gap: 12px; flex-wrap: wrap;">
+                    <label class="sketchy-checkbox-label" style="margin: 0;">
+                      <input type="checkbox" id="editIsProj_${log._id}" />
+                      <span>📌 Es una proyección</span>
+                    </label>
+                    <label class="sketchy-checkbox-label" style="margin: 0;" title="Muestra una copia de este texto en la sección Pendientes con su categoría">
+                      <input type="checkbox" id="editIsPend_${log._id}" ${isItemMarkedAsPendiente(log) ? "checked" : ""} />
+                      <span>📋 Es un pendiente</span>
+                    </label>
+                  </div>
                   <div style="display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap;">
                     <button type="button" class="sketchy-btn next-day-btn" onclick="reprogramarDiaSiguienteLog('${log._id}')" title="Reprogramar este apunte para el día siguiente">
                       ➡️ Día siguiente
@@ -3289,10 +3442,16 @@
                 <label style="font-size: 0.9rem; font-weight: 700;">Texto de la proyección:</label>
                 <textarea id="editProjTxt_${proj._id}" class="sketchy-textarea">${escapeHtml(proj.word)}</textarea>
                 <div style="display: flex; align-items: center; justify-content: space-between; margin: 8px 0; gap: 8px; flex-wrap: wrap;">
-                  <label class="sketchy-checkbox-label" style="margin: 0;" title="Desmarca esta casilla si ya realizaste esta proyección y quieres pasarla a apunte del día">
-                    <input type="checkbox" id="editProjIsProj_${proj._id}" checked />
-                    <span>📌 Es una proyección</span>
-                  </label>
+                  <div style="display: inline-flex; align-items: center; gap: 12px; flex-wrap: wrap;">
+                    <label class="sketchy-checkbox-label" style="margin: 0;" title="Desmarca esta casilla si ya realizaste esta proyección y quieres pasarla a apunte del día">
+                      <input type="checkbox" id="editProjIsProj_${proj._id}" checked />
+                      <span>📌 Es una proyección</span>
+                    </label>
+                    <label class="sketchy-checkbox-label" style="margin: 0;" title="Muestra una copia de este texto en la sección Pendientes con su categoría">
+                      <input type="checkbox" id="editProjIsPend_${proj._id}" ${isItemMarkedAsPendiente(proj) ? "checked" : ""} />
+                      <span>📋 Es un pendiente</span>
+                    </label>
+                  </div>
                   <div style="display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap;">
                     <button type="button" class="sketchy-btn next-day-btn" onclick="reprogramarDiaSiguienteProj('${proj._id}')" title="Reprogramar esta proyección para el día siguiente">
                       ➡️ Día siguiente
