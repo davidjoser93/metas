@@ -2452,6 +2452,20 @@
     return null;
   }
 
+  function formatShortDateDDMMYY(dateStr) {
+    if (!dateStr || typeof dateStr !== "string") return "";
+    const parts = dateStr.split("-");
+    if (parts.length !== 3) return "";
+    const [y, m, d] = parts;
+    return `${d}/${m}/${y.slice(-2)}`;
+  }
+
+  function getPendienteDisplayText(item) {
+    const twin = findCalendarTwinForPendiente(item);
+    const shortDate = twin && twin.date ? formatShortDateDDMMYY(twin.date) : "";
+    return shortDate ? `${item.text} (${shortDate})` : item.text;
+  }
+
   function onToggleNewPendFromCal(isChecked) {
     newPendienteFromCal = isChecked;
     const wrap = document.getElementById("newPendDateWrap");
@@ -2790,10 +2804,11 @@
         const conf = GOAL_CONFIG[item.meta] || { color: "#1e293b" };
         const pastelBg = hexToPastelRgba(conf.color, 0.16);
         const hiddenCls = item.hidden ? " is-hidden-item" : "";
+        const displayText = getPendienteDisplayText(item);
         html += `
           <div class="pendiente-item-row${hiddenCls}" data-pend-id="${item._id}" style="background-color: ${pastelBg}; border-left-color: ${conf.color};" title="Categoría: ${escapeHtml(item.meta)}">
             <div class="pendiente-item-content">
-              <span class="pendiente-item-text">${escapeHtml(item.text)}</span>
+              <span class="pendiente-item-text">${escapeHtml(displayText)}</span>
             </div>
           </div>
         `;
@@ -2852,11 +2867,12 @@
       const handleHtml = canSort ? getDragHandleHtml("item-drag-handle", "Mantén presionado y arrastra para reordenar o mover sobre/bajo la línea") : "";
       const pastelBg = hexToPastelRgba(conf.color, 0.16);
       const hiddenCls = isHidden ? " is-hidden-item" : "";
+      const displayText = getPendienteDisplayText(item);
       return `
         <div class="pendiente-item-row${hiddenCls}" data-pend-id="${item._id}" style="background-color: ${pastelBg}; border-left-color: ${conf.color};" title="Categoría: ${escapeHtml(item.meta)}">
           ${handleHtml}
           <div class="pendiente-item-content">
-            <span class="pendiente-item-text">${escapeHtml(item.text)}</span>
+            <span class="pendiente-item-text">${escapeHtml(displayText)}</span>
           </div>
           <button class="edit-pencil-btn" onclick="startEditPendiente('${item._id}')" title="Editar o eliminar pendiente">✏️</button>
         </div>
