@@ -738,6 +738,10 @@
       gap: 20px;
     }
 
+    .pendiente-overdue-text {
+      color: #800020;
+    }
+
     .pendientes-list-container {
       display: flex;
       flex-direction: column;
@@ -2452,18 +2456,45 @@
     return null;
   }
 
-  function formatShortDateDDMMYY(dateStr) {
-    if (!dateStr || typeof dateStr !== "string") return "";
+  function getPendienteDateMeta(dateStr) {
+    if (!dateStr || typeof dateStr !== "string") return null;
     const parts = dateStr.split("-");
-    if (parts.length !== 3) return "";
-    const [y, m, d] = parts;
-    return `${d}/${m}/${y.slice(-2)}`;
+    if (parts.length !== 3) return null;
+    const [yStr, mStr, dStr] = parts;
+    const y = parseInt(yStr, 10);
+    const m = parseInt(mStr, 10);
+    const d = parseInt(dStr, 10);
+    if (isNaN(y) || isNaN(m) || isNaN(d)) return null;
+
+    const weekdays = ["domingo", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado"];
+    const targetUtc = Date.UTC(y, m - 1, d);
+    const weekdayName = weekdays[new Date(targetUtc).getUTCDay()];
+    const shortDate = `${dStr}/${mStr}/${yStr.slice(-2)}`;
+
+    const todayStr = getTodayStr();
+    const [ty, tm, td] = todayStr.split("-").map(n => parseInt(n, 10));
+    const todayUtc = Date.UTC(ty, tm - 1, td);
+    const diffDays = Math.round((targetUtc - todayUtc) / 86400000);
+
+    let prefix = "";
+    if (diffDays === 0) prefix = "hoy ";
+    else if (diffDays === 1) prefix = "mañana ";
+    else if (diffDays === -1) prefix = "ayer ";
+    else if (diffDays === -2) prefix = "anteayer ";
+
+    return {
+      label: `${prefix}${weekdayName} ${shortDate}`,
+      isPast: diffDays < 0
+    };
   }
 
-  function getPendienteDisplayText(item) {
+  function getPendienteDisplayInfo(item) {
     const twin = findCalendarTwinForPendiente(item);
-    const shortDate = twin && twin.date ? formatShortDateDDMMYY(twin.date) : "";
-    return shortDate ? `${item.text} (${shortDate})` : item.text;
+    const dateMeta = twin && twin.date ? getPendienteDateMeta(twin.date) : null;
+    return {
+      text: dateMeta ? `${item.text} (${dateMeta.label})` : item.text,
+      isPast: Boolean(dateMeta && dateMeta.isPast)
+    };
   }
 
   function onToggleNewPendFromCal(isChecked) {
@@ -2804,11 +2835,12 @@
         const conf = GOAL_CONFIG[item.meta] || { color: "#1e293b" };
         const pastelBg = hexToPastelRgba(conf.color, 0.16);
         const hiddenCls = item.hidden ? " is-hidden-item" : "";
-        const displayText = getPendienteDisplayText(item);
+        const disp = getPendienteDisplayInfo(item);
+        const overdueCls = disp.isPast ? " pendiente-overdue-text" : "";
         html += `
           <div class="pendiente-item-row${hiddenCls}" data-pend-id="${item._id}" style="background-color: ${pastelBg}; border-left-color: ${conf.color};" title="Categoría: ${escapeHtml(item.meta)}">
             <div class="pendiente-item-content">
-              <span class="pendiente-item-text">${escapeHtml(displayText)}</span>
+              <span class="pendiente-item-text${overdueCls}">${escapeHtml(disp.text)}</span>
             </div>
           </div>
         `;
@@ -2867,12 +2899,13 @@
       const handleHtml = canSort ? getDragHandleHtml("item-drag-handle", "Mantén presionado y arrastra para reordenar o mover sobre/bajo la línea") : "";
       const pastelBg = hexToPastelRgba(conf.color, 0.16);
       const hiddenCls = isHidden ? " is-hidden-item" : "";
-      const displayText = getPendienteDisplayText(item);
+      const disp = getPendienteDisplayInfo(item);
+      const overdueCls = disp.isPast ? " pendiente-overdue-text" : "";
       return `
         <div class="pendiente-item-row${hiddenCls}" data-pend-id="${item._id}" style="background-color: ${pastelBg}; border-left-color: ${conf.color};" title="Categoría: ${escapeHtml(item.meta)}">
           ${handleHtml}
           <div class="pendiente-item-content">
-            <span class="pendiente-item-text">${escapeHtml(displayText)}</span>
+            <span class="pendiente-item-text${overdueCls}">${escapeHtml(disp.text)}</span>
           </div>
           <button class="edit-pencil-btn" onclick="startEditPendiente('${item._id}')" title="Editar o eliminar pendiente">✏️</button>
         </div>
