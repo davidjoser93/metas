@@ -1489,6 +1489,8 @@
   let isAddingPendiente = false;
   let newPendienteCategory = "";
   let newPendienteText = "";
+  let newPendienteFromCal = false;
+  let newPendienteDate = "";
   let editingPendienteId = null;
 
   // Estados para conservar desplegados los cuadernos al actualizar Firebase
@@ -2441,12 +2443,60 @@
 
   // --- FUNCIONES DE PENDIENTES EN FIREBASE ---
 
+  function findCalendarTwinForPendiente(item) {
+    if (!item || !item.sourceLinkId) return null;
+    const proj = FUTURE_PROJECTIONS.find(p => p.pendienteLinkId === item.sourceLinkId);
+    if (proj) return { type: "futureProjections", item: proj, date: proj.date };
+    const log = CALENDAR_LOGS.find(l => l.pendienteLinkId === item.sourceLinkId);
+    if (log) return { type: "calendarLogs", item: log, date: log.date };
+    return null;
+  }
+
+  function onToggleNewPendFromCal(isChecked) {
+    newPendienteFromCal = isChecked;
+    const wrap = document.getElementById("newPendDateWrap");
+    const dateInput = document.getElementById("newPendDateInput");
+    if (isChecked) {
+      if (wrap) wrap.style.display = "inline-flex";
+      if (!newPendienteDate) {
+        newPendienteDate = activeFilterDate || getTodayStr();
+      }
+      if (dateInput) {
+        dateInput.value = newPendienteDate;
+        abrirSelectorFecha("newPendDateInput");
+      }
+    } else {
+      newPendienteDate = "";
+      if (wrap) wrap.style.display = "none";
+      if (dateInput) dateInput.value = "";
+    }
+  }
+
+  function onTogglePendFromCal(pendId, isChecked) {
+    const wrap = document.getElementById(`editPendDateWrap_${pendId}`);
+    const dateInput = document.getElementById(`editPendDate_${pendId}`);
+    if (isChecked) {
+      if (wrap) wrap.style.display = "inline-flex";
+      if (dateInput) {
+        if (!dateInput.value) {
+          dateInput.value = activeFilterDate || getTodayStr();
+        }
+        abrirSelectorFecha(`editPendDate_${pendId}`);
+      }
+    } else {
+      if (wrap) wrap.style.display = "none";
+      if (dateInput) dateInput.value = "";
+    }
+  }
+
   function toggleAddPendienteForm() {
     isAddingPendiente = !isAddingPendiente;
     editingPendienteId = null;
     if (!isAddingPendiente) {
       newPendienteCategory = "";
       newPendienteText = "";
+      newPendienteFromCal = false;
+      newPendienteDate = "";
     }
     renderPendientes();
   }
@@ -2463,16 +2513,43 @@
   function saveNewPendiente() {
     const txtEl = document.getElementById("newPendienteTextInput");
     const textVal = txtEl ? txtEl.value.trim() : newPendienteText.trim();
+    const fromCalEl = document.getElementById("newPendFromCalCheckbox");
+    const dateEl = document.getElementById("newPendDateInput");
+    const isFromCal = fromCalEl ? fromCalEl.checked : newPendienteFromCal;
+    const chosenDate = dateEl ? dateEl.value : newPendienteDate;
+
     if (!newPendienteCategory || !textVal) return;
 
-    db.ref("pendientes").push({
-      meta: newPendienteCategory,
-      text: textVal,
-      hidden: false
-    });
+    if (isFromCal) {
+      if (!chosenDate) {
+        abrirSelectorFecha("newPendDateInput");
+        return;
+      }
+      const linkId = generatePendienteLinkId();
+      db.ref("pendientes").push({
+        meta: newPendienteCategory,
+        text: textVal,
+        hidden: false,
+        sourceLinkId: linkId
+      });
+      db.ref("futureProjections").push({
+        date: chosenDate,
+        meta: newPendienteCategory,
+        word: textVal,
+        pendienteLinkId: linkId
+      });
+    } else {
+      db.ref("pendientes").push({
+        meta: newPendienteCategory,
+        text: textVal,
+        hidden: false
+      });
+    }
 
     newPendienteCategory = "";
     newPendienteText = "";
+    newPendienteFromCal = false;
+    newPendienteDate = "";
   }
 
   function startEditPendiente(pendId) {
@@ -2493,6 +2570,7 @@
     const catEl = document.getElementById(`editPendCat_${pendId}`);
     const txtEl = document.getElementById(`editPendTxt_${pendId}`);
     const fromCalEl = document.getElementById(`editPendFromCal_${pendId}`);
+    const dateEl = document.getElementById(`editPendDate_${pendId}`);
     if (!catEl || !txtEl) return;
 
     const newCat = catEl.value;
@@ -2500,8 +2578,13 @@
     if (!newCat || !newTxt) return;
 
     const pendItem = PENDIENTES.find(p => p._id === pendId);
+    const twin = findCalendarTwinForPendiente(pendItem);
+    const wasFromCal = Boolean(twin);
+    const isNowFromCal = fromCalEl ? fromCalEl.checked : wasFromCal;
+    const chosenDate = dateEl ? dateEl.value : (twin ? twin.date : "");
 
-    if (fromCalEl && !fromCalEl.checked && pendItem && pendItem.sourceLinkId) {
+    if (wasFromCal && !isNowFromCal) {
+      // Desmarcó "Viene del calendario": conserva el pendiente pero desvincula y desmarca en el calendario
       const updates = {};
       updates[`pendientes/${pendId}/meta`] = newCat;
       updates[`pendientes/${pendId}/text`] = newTxt;
@@ -2519,6 +2602,43 @@
       });
 
       db.ref().update(updates);
+    } else if (wasFromCal && isNowFromCal) {
+      // Sigue vinculado al calendario: actualiza también su gemelo (incluyendo fecha si cambió)
+      if (!chosenDate) {
+        abrirSelectorFecha(`editPendDate_${pendId}`);
+        return;
+      }
+      const updates = {};
+      updates[`pendientes/${pendId}/meta`] = newCat;
+      updates[`pendientes/${pendId}/text`] = newTxt;
+      if (twin.type === "futureProjections") {
+        updates[`futureProjections/${twin.item._id}/date`] = chosenDate;
+        updates[`futureProjections/${twin.item._id}/meta`] = newCat;
+        updates[`futureProjections/${twin.item._id}/word`] = newTxt;
+      } else if (twin.type === "calendarLogs") {
+        updates[`calendarLogs/${twin.item._id}/date`] = chosenDate;
+        updates[`calendarLogs/${twin.item._id}/meta`] = newCat;
+        updates[`calendarLogs/${twin.item._id}/text`] = newTxt;
+      }
+      db.ref().update(updates);
+    } else if (!wasFromCal && isNowFromCal) {
+      // Marcó "Viene del calendario" en un pendiente que no tenía vínculo: crea su proyección gemela en la fecha elegida
+      if (!chosenDate) {
+        abrirSelectorFecha(`editPendDate_${pendId}`);
+        return;
+      }
+      const linkId = generatePendienteLinkId();
+      db.ref(`pendientes/${pendId}`).update({
+        meta: newCat,
+        text: newTxt,
+        sourceLinkId: linkId
+      });
+      db.ref("futureProjections").push({
+        date: chosenDate,
+        meta: newCat,
+        word: newTxt,
+        pendienteLinkId: linkId
+      });
     } else {
       db.ref(`pendientes/${pendId}`).update({
         meta: newCat,
@@ -2610,6 +2730,15 @@
       if (newPendienteCategory) {
         formHtml += `
           <textarea id="newPendienteTextInput" class="sketchy-textarea" placeholder="2. Escribe una pequeña descripción..." oninput="newPendienteText = this.value">${escapeHtml(newPendienteText)}</textarea>
+          <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 4px 0;">
+            <label class="sketchy-checkbox-label" style="margin: 0;" title="Si marcas esta casilla, se creará una proyección gemela en el calendario en la fecha elegida">
+              <input type="checkbox" id="newPendFromCalCheckbox" ${newPendienteFromCal ? "checked" : ""} onchange="onToggleNewPendFromCal(this.checked)" />
+              <span>📅 Viene del calendario</span>
+            </label>
+            <span id="newPendDateWrap" style="display: ${newPendienteFromCal ? "inline-flex" : "none"}; align-items: center; gap: 6px;">
+              <input type="date" id="newPendDateInput" class="sketchy-input" style="padding: 3px 8px; font-size: 0.9rem; width: auto;" value="${escapeHtml(newPendienteDate)}" onchange="newPendienteDate = this.value" />
+            </span>
+          </div>
           <div class="sketchy-btn-row">
             <button class="sketchy-btn cancel" onclick="toggleAddPendienteForm()">Cancelar</button>
             <button class="sketchy-btn save" onclick="saveNewPendiente()">💾 Guardar</button>
@@ -2690,6 +2819,10 @@
           `<option value="${escapeHtml(cat)}" ${item.meta === cat ? "selected" : ""}>${escapeHtml(cat)}</option>`
         ).join("");
 
+        const twin = findCalendarTwinForPendiente(item);
+        const isFromCal = Boolean(twin);
+        const linkedDate = twin ? twin.date : "";
+
         return `
           <div class="sketchy-form-box" style="margin: 6px 0;">
             <label style="font-size: 0.9rem; font-weight: 700;">Categoría:</label>
@@ -2698,12 +2831,15 @@
             </select>
             <label style="font-size: 0.9rem; font-weight: 700;">Descripción:</label>
             <textarea id="editPendTxt_${item._id}" class="sketchy-textarea">${escapeHtml(item.text)}</textarea>
-            ${item.sourceLinkId ? `
-              <label class="sketchy-checkbox-label" style="margin: 4px 0;" title="Si desmarcas esta casilla, se desmarcará 'Es un pendiente' en el calendario pero este pendiente seguirá en tu lista">
-                <input type="checkbox" id="editPendFromCal_${item._id}" checked />
+            <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 4px 0;">
+              <label class="sketchy-checkbox-label" style="margin: 0;" title="Si está marcada, muestra la fecha de su proyección/actividad en el calendario. Si la marcas en un pendiente sin fecha, podrás elegir una fecha para crear su proyección gemela">
+                <input type="checkbox" id="editPendFromCal_${item._id}" ${isFromCal ? "checked" : ""} onchange="onTogglePendFromCal('${item._id}', this.checked)" />
                 <span>📅 Viene del calendario</span>
               </label>
-            ` : ""}
+              <span id="editPendDateWrap_${item._id}" style="display: ${isFromCal ? "inline-flex" : "none"}; align-items: center; gap: 6px;">
+                <input type="date" id="editPendDate_${item._id}" class="sketchy-input" style="padding: 3px 8px; font-size: 0.9rem; width: auto;" value="${escapeHtml(linkedDate)}" />
+              </span>
+            </div>
             <div class="sketchy-btn-row">
               <button class="sketchy-btn delete" onclick="deletePendiente('${item._id}')">🗑️ Eliminar</button>
               <button class="sketchy-btn cancel" onclick="cancelEditPendiente()">Cancelar</button>
