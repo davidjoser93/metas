@@ -471,11 +471,13 @@
 
     .cal-badge-count {
       align-self: flex-end;
-      font-size: 0.8rem;
+      font-size: 0.82rem;
       font-weight: 700;
       background: var(--card-bg);
       border: 2px solid var(--pen-color);
       padding: 0px 6px;
+      min-width: 24px;
+      text-align: center;
       border-radius: 255px 15px 225px 15px / 15px 225px 15px 255px;
       color: var(--pen-color);
       z-index: 2;
@@ -1072,8 +1074,9 @@
       }
 
       .cal-badge-count {
-        font-size: 0.65rem;
+        font-size: 0.68rem;
         padding: 0 4px;
+        min-width: 19px;
       }
       
       .cal-header {
@@ -1683,30 +1686,47 @@
   }
 
   function syncLinkedPendiente(shouldBePendiente, currentLinkId, meta, text) {
-    const existingPend = currentLinkId
+    const existingLinked = currentLinkId
       ? PENDIENTES.find(p => p.sourceLinkId === currentLinkId)
       : null;
 
     if (shouldBePendiente) {
-      const linkId = currentLinkId || generatePendienteLinkId();
-      if (existingPend) {
-        db.ref(`pendientes/${existingPend._id}`).update({
+      if (existingLinked) {
+        db.ref(`pendientes/${existingLinked._id}`).update({
           meta: meta,
           text: text,
-          sourceLinkId: linkId
+          sourceLinkId: currentLinkId
         });
-      } else {
-        db.ref("pendientes").push({
-          meta: meta,
-          text: text,
-          hidden: false,
-          sourceLinkId: linkId
-        });
+        return currentLinkId;
       }
+
+      // Verificar si ya existe un pendiente con el mismo texto antes de crear uno nuevo
+      const normText = (text || "").trim().toLowerCase();
+      const existingByText =
+        PENDIENTES.find(p => (p.text || "").trim().toLowerCase() === normText && p.meta === meta) ||
+        PENDIENTES.find(p => (p.text || "").trim().toLowerCase() === normText);
+
+      if (existingByText) {
+        const linkId = existingByText.sourceLinkId || currentLinkId || generatePendienteLinkId();
+        db.ref(`pendientes/${existingByText._id}`).update({
+          meta: meta,
+          text: text,
+          sourceLinkId: linkId
+        });
+        return linkId;
+      }
+
+      const linkId = currentLinkId || generatePendienteLinkId();
+      db.ref("pendientes").push({
+        meta: meta,
+        text: text,
+        hidden: false,
+        sourceLinkId: linkId
+      });
       return linkId;
     } else {
-      if (existingPend) {
-        db.ref(`pendientes/${existingPend._id}`).remove();
+      if (existingLinked) {
+        db.ref(`pendientes/${existingLinked._id}`).remove();
       }
       return null;
     }
@@ -2472,16 +2492,39 @@
   function saveEditedPendiente(pendId) {
     const catEl = document.getElementById(`editPendCat_${pendId}`);
     const txtEl = document.getElementById(`editPendTxt_${pendId}`);
+    const fromCalEl = document.getElementById(`editPendFromCal_${pendId}`);
     if (!catEl || !txtEl) return;
 
     const newCat = catEl.value;
     const newTxt = txtEl.value.trim();
     if (!newCat || !newTxt) return;
 
-    db.ref(`pendientes/${pendId}`).update({
-      meta: newCat,
-      text: newTxt
-    });
+    const pendItem = PENDIENTES.find(p => p._id === pendId);
+
+    if (fromCalEl && !fromCalEl.checked && pendItem && pendItem.sourceLinkId) {
+      const updates = {};
+      updates[`pendientes/${pendId}/meta`] = newCat;
+      updates[`pendientes/${pendId}/text`] = newTxt;
+      updates[`pendientes/${pendId}/sourceLinkId`] = null;
+
+      CALENDAR_LOGS.forEach(l => {
+        if (l.pendienteLinkId === pendItem.sourceLinkId) {
+          updates[`calendarLogs/${l._id}/pendienteLinkId`] = null;
+        }
+      });
+      FUTURE_PROJECTIONS.forEach(p => {
+        if (p.pendienteLinkId === pendItem.sourceLinkId) {
+          updates[`futureProjections/${p._id}/pendienteLinkId`] = null;
+        }
+      });
+
+      db.ref().update(updates);
+    } else {
+      db.ref(`pendientes/${pendId}`).update({
+        meta: newCat,
+        text: newTxt
+      });
+    }
 
     editingPendienteId = null;
   }
@@ -2655,6 +2698,12 @@
             </select>
             <label style="font-size: 0.9rem; font-weight: 700;">Descripción:</label>
             <textarea id="editPendTxt_${item._id}" class="sketchy-textarea">${escapeHtml(item.text)}</textarea>
+            ${item.sourceLinkId ? `
+              <label class="sketchy-checkbox-label" style="margin: 4px 0;" title="Si desmarcas esta casilla, se desmarcará 'Es un pendiente' en el calendario pero este pendiente seguirá en tu lista">
+                <input type="checkbox" id="editPendFromCal_${item._id}" checked />
+                <span>📅 Viene del calendario</span>
+              </label>
+            ` : ""}
             <div class="sketchy-btn-row">
               <button class="sketchy-btn delete" onclick="deletePendiente('${item._id}')">🗑️ Eliminar</button>
               <button class="sketchy-btn cancel" onclick="cancelEditPendiente()">Cancelar</button>
@@ -3210,8 +3259,9 @@
         <div class="cal-num">${day}</div>
         ${hasBadges ? `
           <div class="cal-badges-stack">
-            ${visibleProjections.length > 0 ? `<div class="cal-badge-count cal-badge-proj" title="${escapeHtml(projTooltip)}">${visibleProjections.length} proy.</div>` : ''}
-            ${dayEvents.length > 0 ? `<div class="cal-badge-count">${dayEvents.length} act.</div>` : ''}
+            ${visibleProjections.length > 0 ? `<div class="cal-badge-count cal-badge-proj" title="${visibleProjections.length} proy.:
+${escapeHtml(projTooltip)}">${visibleProjections.length}</div>` : ''}
+            ${dayEvents.length > 0 ? `<div class="cal-badge-count" title="${dayEvents.length} act.">${dayEvents.length}</div>` : ''}
           </div>
         ` : ''}
       `;
