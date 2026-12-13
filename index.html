@@ -3264,9 +3264,11 @@
         });
         projs.sort((a, b) => a.date.localeCompare(b.date)).forEach(p => {
           const dateStr = formatNotebookDate(p.date);
+          const hasPendTwin = isItemMarkedAsPendiente(p);
+          const wordHtml = hasPendTwin ? `<strong style="font-weight: 700;">${escapeHtml(p.word)}</strong>` : escapeHtml(p.word);
           html += `
             <div class="notebook-entry" style="font-style: italic;">
-              <strong>${dateStr}:</strong> <span style="background: rgba(254, 240, 138, 0.55); padding: 1px 6px; border-radius: 3px; border-left: 2px solid #f59e0b;">[Proyección] ${escapeHtml(p.word)}</span>
+              <strong>${dateStr}:</strong> <span style="background: rgba(254, 240, 138, 0.55); padding: 1px 6px; border-radius: 3px; border-left: 2px solid #f59e0b;">[Proyección] ${wordHtml}</span>
             </div>
           `;
         });
@@ -3707,12 +3709,14 @@ ${escapeHtml(projTooltip)}">${visibleProjections.length}</div>` : ''}
           } else {
             const dateSpan = !filterDate ? `<span class="log-item-date">${formatDateEs(proj.date)}</span>` : "";
             const handleHtml = canSortProjs ? getDragHandleHtml("item-drag-handle", "Mantén presionado y arrastra para reordenar") : "";
+            const hasPendTwin = isItemMarkedAsPendiente(proj);
+            const projWordHtml = hasPendTwin ? `<strong style="font-weight: 700;">${escapeHtml(proj.word)}</strong>` : escapeHtml(proj.word);
 
             html += `
               <div class="log-item-row" data-proj-id="${proj._id}">
                 ${handleHtml}
                 <div class="log-item-text" style="--pen-color: ${conf.color}; font-style: italic;">
-                  <span><strong style="background: rgba(254, 240, 138, 0.6); padding: 1px 4px; border-radius: 3px;">[Proyección]</strong> ${escapeHtml(proj.word)}</span>
+                  <span><strong style="background: rgba(254, 240, 138, 0.6); padding: 1px 4px; border-radius: 3px;">[Proyección]</strong> ${projWordHtml}</span>
                   ${dateSpan}
                 </div>
                 ${isDayEditMode ? `<button class="edit-pencil-btn" onclick="startEditProj('${proj._id}')" title="Editar o eliminar proyección">✏️</button>` : ""}
